@@ -10,7 +10,7 @@ from tqdm import tqdm
 
 
 def evaluate(model, dataloader, device, threshold=None):
-    fault_names = ("flow_rate", "feed_rate", "hotend")
+    fault_names = ("flow_rate", "feed_rate", "hotend", "z_offset")
     scores, faults = [], []
 
     model.eval()

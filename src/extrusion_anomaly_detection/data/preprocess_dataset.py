@@ -22,10 +22,35 @@ def process_image(img_path, split, output_dir, transform, archive):
 
     JpegEncoder(image).to_file(
         output_path,
-        quality=95,
+        quality=99,
     )
 
     return str(output_path)
+
+
+def make_split(df, print_ids, n_normal, n_anomalies_per_class=0, seed=0):
+    classes = ["flow_rate_class", "feed_rate_class", "hotend_class", "z_offset_class"]
+    is_normal = pl.all_horizontal(pl.col(classes) == 1)
+
+    split_df = df.filter(pl.col("print_id").is_in(print_ids))
+    normal = split_df.filter(is_normal).sample(n=n_normal, shuffle=True, seed=seed)
+
+    if n_anomalies_per_class == 0:
+        return normal
+
+    n_abnormal = pl.sum_horizontal([(pl.col(c) != 1).cast(pl.Int8) for c in classes])
+    single_faults = split_df.filter(n_abnormal == 1)
+
+    anomalies = pl.concat(
+        [
+            single_faults.filter(pl.col(col) != 1).sample(
+                n=n_anomalies_per_class, shuffle=True, seed=seed
+            )
+            for col in classes
+        ]
+    )
+
+    return pl.concat([normal, anomalies]).sample(fraction=1.0, shuffle=True, seed=seed)
 
 
 def main():
@@ -65,51 +90,9 @@ def main():
     val_prints = prints.slice(n_train_prints, n_val_prints).to_list()
     test_prints = prints.slice(n_train_prints + n_val_prints, n_test_prints).to_list()
 
-    normal_df = df.filter(
-        pl.all_horizontal(
-            pl.col(["flow_rate_class", "feed_rate_class", "hotend_class"]) == 1
-        )
-    )
-
-    anomaly_df = df.filter(
-        ~pl.all_horizontal(
-            pl.col(["flow_rate_class", "feed_rate_class", "hotend_class"]) == 1
-        )
-    )
-
-    n_train_normal_df = 5000
-
-    n_val_normal_df = 2000
-    n_val_anomalies = 200
-
-    n_test_normal_df = 2000
-    n_test_anomalies = 200
-
-    train_df = normal_df.filter(pl.col("print_id").is_in(train_prints)).sample(
-        n=n_train_normal_df, shuffle=True, seed=seed + 1
-    )
-
-    val_df = pl.concat(
-        [
-            normal_df.filter(pl.col("print_id").is_in(val_prints)).sample(
-                n=n_val_normal_df, shuffle=True, seed=seed + 2
-            ),
-            anomaly_df.filter(pl.col("print_id").is_in(val_prints)).sample(
-                n=n_val_anomalies, shuffle=True, seed=seed + 3
-            ),
-        ]
-    ).sample(fraction=1.0, shuffle=True, seed=seed + 4)
-
-    test_df = pl.concat(
-        [
-            normal_df.filter(pl.col("print_id").is_in(test_prints)).sample(
-                n=n_test_normal_df, shuffle=True, seed=seed + 5
-            ),
-            anomaly_df.filter(pl.col("print_id").is_in(test_prints)).sample(
-                n=n_test_anomalies, shuffle=True, seed=seed + 6
-            ),
-        ]
-    ).sample(fraction=1.0, shuffle=True, seed=seed + 7)
+    train_df = make_split(df, train_prints, 3000, seed=seed)
+    val_df = make_split(df, val_prints, 900, 25, seed)
+    test_df = make_split(df, test_prints, 900, 25, seed)
 
     splits = {
         "train": train_df,
