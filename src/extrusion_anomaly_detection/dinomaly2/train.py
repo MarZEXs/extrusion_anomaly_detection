@@ -39,7 +39,7 @@ class Trainer:
         self.loss_fn = CosineDistance(dim=-1)
 
         processor = AutoImageProcessor.from_pretrained(
-            "facebook/dinov2-with-registers-small"
+            "facebook/dinov2-with-registers-small", do_center_crop=False
         )
         collate = partial(collate_fn, processor=processor)
 
