@@ -1,4 +1,6 @@
+import io
 from functools import partial
+from pathlib import Path
 
 import torch
 from torch import nn
@@ -26,6 +28,32 @@ class CosineDistance(nn.CosineSimilarity):
         return (1.0 - super().forward(x1, x2)).mean()
 
 
+class EarlyStopping:
+    def __init__(self, model, patience=3):
+        self.model = model
+        self.patience = patience
+        self.iteration = 0
+        self.best_score = float("-inf")
+        self.best_iteration = 0
+        self.best_weights = io.BytesIO()
+        torch.save(self.model.state_dict(), self.best_weights)
+
+    def step(self, score):
+        self.iteration += 1
+        if score > self.best_score:
+            self.best_score = score
+            self.best_iteration = self.iteration
+            self.best_weights = io.BytesIO()
+            torch.save(self.model.state_dict(), self.best_weights)
+
+        return (self.iteration - self.best_iteration) >= self.patience
+
+    def load_best_weights(self):
+        self.best_weights.seek(0)
+        state_dict = torch.load(self.best_weights, weights_only=True)
+        self.model.load_state_dict(state_dict)
+
+
 class Trainer:
     def __init__(self):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -37,6 +65,11 @@ class Trainer:
         self.optimizer = Adam(params, lr=5e-4)
 
         self.loss_fn = CosineDistance(dim=-1)
+
+        self.early_stopping = EarlyStopping(self.model)
+
+        self.model_dir = Path("models/dinomaly2")
+        self.model_dir.mkdir(parents=True, exist_ok=True)
 
         processor = AutoImageProcessor.from_pretrained(
             "facebook/dinov2-with-registers-small", do_center_crop=False
@@ -50,11 +83,25 @@ class Trainer:
             batch_size=16,
             num_workers=1,
             shuffle=True,
+            pin_memory=True,
         )
 
-        eval_dataset = CaxtonDataset(split="test")
+        eval_dataset = CaxtonDataset(split="val")
         self.eval_dataloader = DataLoader(
-            eval_dataset, collate_fn=collate, batch_size=16, num_workers=1
+            eval_dataset,
+            collate_fn=collate,
+            batch_size=16,
+            num_workers=1,
+            pin_memory=True,
+        )
+
+        test_dataset = CaxtonDataset(split="test")
+        self.test_dataloader = DataLoader(
+            test_dataset,
+            collate_fn=collate,
+            batch_size=16,
+            num_workers=1,
+            pin_memory=True,
         )
 
     def fit(self):
@@ -64,18 +111,29 @@ class Trainer:
             pbar = tqdm(self.train_dataloader, desc="train")
             for image, _ in pbar:
                 image = image.to(self.device)
+                self.optimizer.zero_grad()
                 t, y = self.model(image)
                 loss = self.loss_fn(t, y)
                 loss.backward()
                 self.optimizer.step()
-                self.optimizer.zero_grad()
                 pbar.set_postfix(loss=f"{loss:.4f}")
-            print(self.eval())
+            metrics = self.eval("eval")
+            print("Eval:")
+            print(metrics)
+            if self.early_stopping.step(metrics["ap"]):
+                break
+        self.early_stopping.load_best_weights()
+        print("Test:")
+        print(self.eval("test"))
+        torch.save(self.model.state_dict(), self.model_dir / "model.pth")
 
-    def eval(self):
+    def eval(self, split):
         self.model.eval()
         with torch.inference_mode():
-            val = evaluate(self.model, self.eval_dataloader, self.device)
+            if split == "eval":
+                val = evaluate(self.model, self.eval_dataloader, self.device)
+            if split == "test":
+                val = evaluate(self.model, self.test_dataloader, self.device)
         return val
 
 
