@@ -3,3 +3,5 @@ dataset
 dataset_resized
 models
 results
+src/extrusion_anomaly_detection/efficientAD/efficientad.pth
+.venv
