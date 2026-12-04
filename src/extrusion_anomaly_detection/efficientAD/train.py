@@ -10,6 +10,11 @@ from torchvision.transforms.v2 import functional as TF
 from tqdm import tqdm
 
 from extrusion_anomaly_detection.data.dataset import CaxtonDataset
+from extrusion_anomaly_detection.efficientAD import (
+    MODEL_PATH,
+    MODELS_DIR,
+    TEACHER_WEIGHTS,
+)
 from extrusion_anomaly_detection.efficientAD.model import EfficientAD
 from extrusion_anomaly_detection.evaluation.evaluation import evaluate
 
@@ -19,7 +24,8 @@ IMAGENET_MEAN = [0.485, 0.456, 0.406]  # p. 15, below Table 8
 IMAGENET_STD = [0.229, 0.224, 0.225]
 ITERATIONS = 70_000  # Algorithm 1, line 12
 LR_DECAY_ITERATION = 66_500  # Algorithm 1, lines 40-42
-FAULT_NAMES = ("flow_rate", "feed_rate", "hotend", "z_offset")  # as data/preprocess_dataset.py
+# Same fault classes as data/preprocess_dataset.py
+FAULT_NAMES = ("flow_rate", "feed_rate", "hotend", "z_offset")
 SEED = 0
 
 
@@ -79,7 +85,11 @@ class Trainer:
     def __init__(self):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
-        self.model = EfficientAD().to(self.device)
+        self.model = EfficientAD()
+        # Pretrained teacher weights (download_teacher.py fetches the file)
+        weights = torch.load(TEACHER_WEIGHTS, map_location="cpu", weights_only=True)
+        self.model.teacher.layers.load_state_dict(weights)
+        self.model.to(self.device)
         self.model.train()
 
         # Only student and autoencoder are trained (Algorithm 1, line 11)
@@ -180,7 +190,8 @@ class Trainer:
             pbar.set_postfix(loss=f"{loss:.4f}")
 
         self.compute_quantiles()
-        torch.save(self.model.state_dict(), "efficientad.pth")
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        torch.save(self.model.state_dict(), MODEL_PATH)
         print(self.eval())
 
     def eval(self):

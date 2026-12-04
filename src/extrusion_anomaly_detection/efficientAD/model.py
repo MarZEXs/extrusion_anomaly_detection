@@ -1,13 +1,6 @@
-from pathlib import Path
-
 import torch
 import torch.nn.functional as F
 from torch import nn
-
-# Pretrained EfficientAD-S teacher (distilled from WideResNet-101 on ImageNet).
-# The paper authors did not release weights: this file comes from the public
-# reproduction github.com/nelson1425/EfficientAD
-TEACHER_WEIGHTS = Path(__file__).parent / "teacher_small.pth"
 
 
 class PDN(nn.Module):
@@ -106,9 +99,8 @@ class EfficientAD(nn.Module):
 
     def __init__(self):
         super().__init__()
+        # Pretrained teacher: train.py loads its weights, then it stays frozen
         self.teacher = PDN(out_channels=384)
-        weights = torch.load(TEACHER_WEIGHTS, map_location="cpu", weights_only=True)
-        self.teacher.layers.load_state_dict(weights)
         self.teacher.requires_grad_(False)
         self.teacher.eval()
         self.student = PDN(out_channels=768)
@@ -154,5 +146,3 @@ class EfficientAD(nn.Module):
         map_ae = 0.1 * (map_ae - self.q_ae_start) / (self.q_ae_end - self.q_ae_start)
         combined = 0.5 * map_st + 0.5 * map_ae
         return combined.amax(dim=(1, 2, 3))
-
-
