@@ -8,6 +8,7 @@ from torch import nn
 from torch.optim import Adam
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torch.utils.data import DataLoader, default_collate
+from torchvision.transforms import v2
 from tqdm import tqdm
 from transformers import AutoImageProcessor
 
@@ -31,7 +32,7 @@ class CosineDistance(nn.CosineSimilarity):
 
 
 class EarlyStopping:
-    def __init__(self, model, patience=5):
+    def __init__(self, model, patience=10):
         self.model = model
         self.patience = patience
         self.iteration = 0
@@ -78,12 +79,19 @@ class Trainer:
         )
         collate = partial(collate_fn, processor=processor)
 
-        train_dataset = Adam3DDataset()
+        train_transform = v2.Compose(
+            [
+                v2.ColorJitter(
+                    brightness=0.25, contrast=0.25, saturation=0.15, hue=0.02
+                ),
+            ]
+        )
+        train_dataset = Adam3DDataset(transform=train_transform)
         self.train_dataloader = DataLoader(
             train_dataset,
             collate_fn=collate,
             batch_size=16,
-            num_workers=1,
+            num_workers=2,
             shuffle=True,
             pin_memory=True,
             persistent_workers=True,
