@@ -6,6 +6,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from torch.optim import Adam
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torch.utils.data import DataLoader, default_collate
 from tqdm import tqdm
 from transformers import AutoImageProcessor
@@ -63,7 +64,7 @@ class Trainer:
         self.model.train()
 
         params = [p for p in self.model.parameters() if p.requires_grad]
-        self.optimizer = Adam(params, lr=1e-3)
+        self.optimizer = Adam(params, lr=2e-3)
 
         self.loss_fn = CosineDistance(dim=-1)
 
@@ -88,6 +89,28 @@ class Trainer:
             persistent_workers=True,
         )
 
+        self.num_epochs = 40
+        total_iters = self.num_epochs * len(self.train_dataloader)
+        warmup_iters = int(total_iters * 0.05)
+
+        warmup_scheduler = LinearLR(
+            self.optimizer,
+            start_factor=1e-6,
+            end_factor=1.0,
+            total_iters=warmup_iters,
+        )
+
+        cosine_scheduler = CosineAnnealingLR(
+            self.optimizer,
+            T_max=total_iters - warmup_iters,
+            eta_min=2e-4,
+        )
+        self.scheduler = SequentialLR(
+            self.optimizer,
+            schedulers=[warmup_scheduler, cosine_scheduler],
+            milestones=[warmup_iters],
+        )
+
         eval_dataset = Adam3DDataset(split="val")
         self.eval_dataloader = DataLoader(
             eval_dataset,
@@ -108,7 +131,7 @@ class Trainer:
         )
 
     def fit(self):
-        pbar_epoch = tqdm(range(40), desc="epoch")
+        pbar_epoch = tqdm(range(self.num_epochs), desc="epoch", dynamic_ncols=True)
         for epoch in pbar_epoch:
             self.model.train()
             pbar = tqdm(self.train_dataloader, desc="train")
@@ -119,6 +142,7 @@ class Trainer:
                 loss = self.loss_fn(t, y)
                 loss.backward()
                 self.optimizer.step()
+                self.scheduler.step()
                 pbar.set_postfix(loss=f"{loss:.4f}")
             metrics = self.eval("eval")
             print("Eval:")
