@@ -158,7 +158,8 @@ class Dinomaly2(nn.Module):
 
         return encoder_groups, decoder_groups
 
-    def score(self, x):
+    def score(self, x, top_frac=0.80):
         t, o = self(x)
-        dist = 1.0 - F.cosine_similarity(t, o, dim=-1)
-        return dist.mean(dim=(1, 2))
+        dist = (1.0 - F.cosine_similarity(t, o, dim=-1)).mean(dim=1)
+        k = max(1, int(dist.shape[1] * top_frac))
+        return dist.topk(k, dim=-1).values.mean(dim=-1)
