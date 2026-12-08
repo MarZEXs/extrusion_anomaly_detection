@@ -1,6 +1,5 @@
 import io
 from functools import partial
-from pathlib import Path
 
 import torch
 import torch.nn.functional as F
@@ -13,7 +12,7 @@ from tqdm import tqdm
 from transformers import AutoImageProcessor
 
 from extrusion_anomaly_detection.data.dataset import Adam3DDataset
-from extrusion_anomaly_detection.dinomaly2.model import Dinomaly2
+from extrusion_anomaly_detection.dinomaly2.model import BACKBONE, MODEL_PATH, Dinomaly2
 from extrusion_anomaly_detection.evaluation.evaluation import evaluate
 
 
@@ -71,12 +70,9 @@ class Trainer:
 
         self.early_stopping = EarlyStopping(self.model)
 
-        self.model_dir = Path("models/dinomaly2")
-        self.model_dir.mkdir(parents=True, exist_ok=True)
+        MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-        processor = AutoImageProcessor.from_pretrained(
-            "facebook/dinov2-with-registers-small", do_center_crop=False
-        )
+        processor = AutoImageProcessor.from_pretrained(BACKBONE, do_center_crop=False)
         collate = partial(collate_fn, processor=processor)
 
         train_transform = v2.Compose(
@@ -156,7 +152,7 @@ class Trainer:
         self.early_stopping.load_best_weights()
         print("Test:")
         print(self.eval("test"))
-        torch.save(self.model.state_dict(), self.model_dir / "model.pth")
+        torch.save(self.model.state_dict(), MODEL_PATH)
 
     def eval(self, split):
         self.model.eval()

@@ -1,7 +1,12 @@
+from pathlib import Path
+
 import torch
 import torch.nn.functional as F
 from torch import nn
 from transformers import AutoModel
+
+BACKBONE = "facebook/dinov2-with-registers-small"
+MODEL_PATH = Path("models") / "dinomaly2" / "model.pth"
 
 
 class NoisyBottleneck(nn.Module):
@@ -103,8 +108,7 @@ class LinearDecoder(nn.Module):
 class Dinomaly2(nn.Module):
     def __init__(self):
         super().__init__()
-        model_name = "facebook/dinov2-with-registers-small"
-        self.backbone = AutoModel.from_pretrained(model_name)
+        self.backbone = AutoModel.from_pretrained(BACKBONE)
         self.backbone.requires_grad_(False)
         self.backbone.eval()
         self.embed_dim = self.backbone.config.hidden_size
