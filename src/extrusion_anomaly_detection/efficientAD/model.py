@@ -140,14 +140,17 @@ class EfficientAD(nn.Module):
         return map_st, map_ae
 
     def anomaly_map(self, x):
-        """Autoencoder map [B, 1, H, W] and score: the mean of its 5% highest pixels.
+        """Returns (amap [B, 1, 512, 512], scores [B]): the autoencoder map and
+        the mean of its 5% highest values.
 
         The student-teacher map is left out: on 3D-ADAM it is at chance.
         """
         _, map_ae = self.anomaly_maps(x)
         pixels = map_ae.flatten(1)
         score = pixels.topk(pixels.shape[1] // 20, dim=1).values.mean(dim=1)
-        return map_ae, score
+        # 512 x 512, the size of the dataset images
+        amap = F.interpolate(map_ae, size=512, mode="bilinear")
+        return amap, score
 
     def score(self, x):
         _, score = self.anomaly_map(x)
