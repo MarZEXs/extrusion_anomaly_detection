@@ -158,8 +158,23 @@ class Dinomaly2(nn.Module):
 
         return encoder_groups, decoder_groups
 
-    def score(self, x, top_frac=0.80):
+    def _dist_and_score(self, x):
         t, o = self(x)
         dist = (1.0 - F.cosine_similarity(t, o, dim=-1)).mean(dim=1)
-        k = max(1, int(dist.shape[1] * top_frac))
-        return dist.topk(k, dim=-1).values.mean(dim=-1)
+        k = max(1, int(dist.shape[1] * 0.80))
+        score = dist.topk(k, dim=-1).values.mean(dim=-1)
+        return dist, score
+
+    def score(self, x):
+        _, score = self._dist_and_score(x)
+        return score
+
+    def anomaly_map(self, x):
+        dist, score = self._dist_and_score(x)
+        B, _, H, W = x.shape
+        p = self.backbone.config.patch_size
+        patch_map = dist.view(B, 1, H // p, W // p)
+        amap = F.interpolate(
+            patch_map, size=(H, W), mode="bilinear", align_corners=False
+        )
+        return amap, score
