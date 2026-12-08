@@ -5,7 +5,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.optim import Adam
+from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torch.utils.data import DataLoader, default_collate
 from torchvision.transforms import v2
@@ -65,7 +65,7 @@ class Trainer:
         self.model.train()
 
         params = [p for p in self.model.parameters() if p.requires_grad]
-        self.optimizer = Adam(params, lr=2e-3)
+        self.optimizer = AdamW(params, lr=2e-3, weight_decay=1e-4)
 
         self.loss_fn = CosineDistance(dim=-1)
 
@@ -80,11 +80,7 @@ class Trainer:
         collate = partial(collate_fn, processor=processor)
 
         train_transform = v2.Compose(
-            [
-                v2.ColorJitter(
-                    brightness=0.25, contrast=0.25, saturation=0.15, hue=0.02
-                ),
-            ]
+            [v2.ColorJitter(brightness=0.25, contrast=0.25, saturation=0.15, hue=0.02)]
         )
         train_dataset = Adam3DDataset(transform=train_transform)
         self.train_dataloader = DataLoader(

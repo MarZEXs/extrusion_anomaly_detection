@@ -133,7 +133,7 @@ class Dinomaly2(nn.Module):
         # Get 8 middle layers
         encoder_layers = torch.stack(outputs.hidden_states[3:11], dim=1)
 
-        encoder_layers = encoder_layers[:, :, 5:, :]
+        encoder_layers = F.normalize(encoder_layers[:, :, 5:, :].float(), dim=-1)
 
         encoder_groups = torch.stack(
             [
