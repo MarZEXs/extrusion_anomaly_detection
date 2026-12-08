@@ -172,18 +172,28 @@ class RADModel(nn.Module):
         self.scorer = RADScorer(bank, k=k, rho=rho, pool=pool)
 
     @torch.inference_mode()
+    def _maps_and_scores(self, pixel_values):
+        cls, patches = self.extractor.extract(pixel_values)
+        results = [
+            self.scorer.score(cls[i], {layer: p[i] for layer, p in patches.items()})
+            for i in range(len(pixel_values))
+        ]
+        scores = torch.stack([score for score, _ in results])
+        amaps = torch.stack([amap for _, amap in results])[:, None]
+        return amaps, scores
+
     def forward(self, pixel_values):
         """pixel_values: float [B, 3, H, W], as from collate(). Returns scores [B]."""
-        cls, patches = self.extractor.extract(pixel_values)
-        return torch.stack(
-            [
-                self.scorer.score(
-                    cls[i], {layer: p[i] for layer, p in patches.items()}
-                )[0]
-                for i in range(len(pixel_values))
-            ]
-        )
+        _, scores = self._maps_and_scores(pixel_values)
+        return scores
 
     def score(self, pixel_values):
         """Same as model(pixel_values); used by evaluation.evaluate()."""
         return self(pixel_values)
+
+    def anomaly_map(self, pixel_values):
+        """pixel_values: float [B, 3, H, W], as from collate().
+
+        Returns (amap [B, 1, 512, 512], scores [B]).
+        """
+        return self._maps_and_scores(pixel_values)
