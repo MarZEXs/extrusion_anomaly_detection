@@ -11,7 +11,12 @@ from tqdm import tqdm
 from extrusion_anomaly_detection.data.dataset import Adam3DDataset
 from extrusion_anomaly_detection.rad import CORESET_DIR
 from extrusion_anomaly_detection.rad.bank import CoresetBank
-from extrusion_anomaly_detection.rad.memory_bank import BATCH_SIZE, make_loader
+from extrusion_anomaly_detection.rad.memory_bank import (
+    BATCH_SIZE,
+    ROTATIONS,
+    RotatedDataset,
+    make_loader,
+)
 from extrusion_anomaly_detection.rad.model import FeatureExtractor
 
 CORESET_RATIO = 0.1
@@ -67,6 +72,7 @@ def build_coreset(
     proj_dim=PROJ_DIM,
     seed=SEED,
     batch_size=BATCH_SIZE,
+    rotations=(0,),
 ):
     """Select a k-center coreset of the patches of every layer, straight from
     the images: the full memory bank is never written.
@@ -77,11 +83,15 @@ def build_coreset(
     original vectors of the selected patches. For each layer this writes
     coreset_l{layer}.npy [m, D] fp16 and coreset_l{layer}_pos.npy [m, 3]
     (image, h, w). The [CLS] bank is kept whole, so global retrieval is unchanged.
+    With several rotations the patches of every image at every angle are candidates;
+    their position keeps the index of the unrotated image.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     device = next(extractor.parameters()).device
+    n_source = len(dataset)
+    dataset = RotatedDataset(dataset, rotations)
     loader = make_loader(dataset, extractor, batch_size)
     n_images = len(dataset)
     dim = extractor.hidden_size
@@ -149,11 +159,11 @@ def build_coreset(
         sel = selected[layer]
         rest = sel % per_image
         positions = torch.stack(
-            [sel // per_image, rest // grid_w, rest % grid_w], dim=1
+            [sel // per_image % n_source, rest // grid_w, rest % grid_w], dim=1
         )
         np.save(out_dir / f"coreset_l{layer}.npy", vectors[layer].numpy())
         np.save(out_dir / f"coreset_l{layer}_pos.npy", positions.int().numpy())
-    np.save(out_dir / "cls.npy", cls_bank.numpy())
+    np.save(out_dir / "cls.npy", cls_bank[:n_source].numpy())
 
     meta = {
         "model_id": extractor.model_id,
@@ -161,7 +171,8 @@ def build_coreset(
         "grid": [grid_h, grid_w],
         "dim": dim,
         "recentered": True,
-        "n_images": n_images,
+        "n_images": n_source,
+        "rotations": list(rotations),
         "ratio": ratio,
         "proj_dim": proj_dim,
         "seed": seed,
@@ -184,6 +195,7 @@ def main():
     parser.add_argument("--proj-dim", type=int, default=PROJ_DIM)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
+    parser.add_argument("--rotations", action="store_true")
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -197,6 +209,7 @@ def main():
         args.proj_dim,
         args.seed,
         args.batch_size,
+        ROTATIONS if args.rotations else (0,),
     )
 
     size_mb = sum(f.stat().st_size for f in args.out.iterdir()) / 2**20
