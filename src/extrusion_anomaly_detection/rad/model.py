@@ -17,7 +17,7 @@ from extrusion_anomaly_detection.rad.scoring import (
 )
 
 MODEL_ID = "facebook/dinov3-vitb16-pretrain-lvd1689m"
-LAYERS = (10, 12)
+LAYERS = (10,)
 
 
 def recenter(patches):

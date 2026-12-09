@@ -4,8 +4,8 @@ import torch
 import torch.nn.functional as F
 
 K = 16
-RHO = 1
-POOL = "top5"
+RHO = None
+POOL = "max"
 IMAGE_SIZE = 512
 
 
@@ -24,9 +24,13 @@ def neighborhood_similarity(test, refs, rho=RHO):
     test: [H, W, D], refs: [K, H, W, D], both l2-normalized.
     For every offset (dh, dw) in [-rho, rho]^2 the test patch at (h, w) is
     compared with refs[:, h + dh, w + dw]; offsets that fall outside the grid
-    are skipped. Returns sim [H, W], the max over references and offsets.
+    are skipped. rho=None compares each test patch with every patch of the
+    references, at any position. Returns sim [H, W], the max over references
+    and offsets.
     """
-    h, w, _ = test.shape
+    h, w, d = test.shape
+    if rho is None:
+        return (test.reshape(-1, d) @ refs.reshape(-1, d).T).amax(dim=1).reshape(h, w)
     sim = torch.full((h, w), -math.inf, device=test.device, dtype=test.dtype)
 
     for dh in range(-rho, rho + 1):
@@ -51,7 +55,8 @@ def coreset_similarity(test, vectors, positions, idx, rho=RHO):
     test: [H, W, D]; vectors: [m, D] and positions: [m, 3] (image, h, w) of the
     coreset of one layer; idx: retrieved image indices. A test patch at (h, w) is
     compared with the coreset patches of the retrieved images whose position is
-    within rho cells. Patches with no candidate fall back to the whole coreset.
+    within rho cells (any position if rho is None). Patches with no candidate
+    fall back to the whole coreset.
     Returns (sim [H, W], number of fallback patches).
     """
     h, w, d = test.shape
@@ -61,14 +66,14 @@ def coreset_similarity(test, vectors, positions, idx, rho=RHO):
     cand_vectors = vectors[candidates]
     cand_pos = positions[candidates]
 
-    grid_h = torch.arange(h, device=test.device).repeat_interleave(w)
-    grid_w = torch.arange(w, device=test.device).repeat(h)
-    near = ((grid_h[:, None] - cand_pos[None, :, 1]).abs() <= rho) & (
-        (grid_w[:, None] - cand_pos[None, :, 2]).abs() <= rho
-    )
-
     sims = flat @ cand_vectors.T
-    sims = sims.masked_fill(~near, -math.inf)
+    if rho is not None:
+        grid_h = torch.arange(h, device=test.device).repeat_interleave(w)
+        grid_w = torch.arange(w, device=test.device).repeat(h)
+        near = ((grid_h[:, None] - cand_pos[None, :, 1]).abs() <= rho) & (
+            (grid_w[:, None] - cand_pos[None, :, 2]).abs() <= rho
+        )
+        sims = sims.masked_fill(~near, -math.inf)
     sim = sims.amax(dim=1) if sims.shape[1] > 0 else sims.new_full((h * w,), -math.inf)
 
     missing = torch.isinf(sim)
