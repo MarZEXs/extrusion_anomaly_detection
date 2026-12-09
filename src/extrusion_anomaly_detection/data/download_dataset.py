@@ -4,13 +4,14 @@ from huggingface_hub import snapshot_download
 
 DEST = Path("dataset")
 
+PARTS = ["SpurGear", "SpiralGear", "Tapa2M1", "RackGear"]
+
 
 def main():
-    # only the RGB images, laid out as <part>/<split>/<good|defect>/rgb/<n>.png
     snapshot_download(
-        repo_id="pmchard/3D-ADAM_anomalib",
+        repo_id="pmchard/3D-ADAM",
         repo_type="dataset",
-        allow_patterns="*/rgb/*.png",
+        allow_patterns=[f"{part}_*/MechMind-Nano/images/*.png" for part in PARTS],
         local_dir=DEST,
     )
 

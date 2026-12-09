@@ -1,42 +1,46 @@
+import random
 from pathlib import Path
 
 import polars as pl
 from torchcodec.decoders import decode_image
 from torchcodec.encoders import JpegEncoder
-from torchvision.transforms import v2
 from tqdm import tqdm
 
-EXCLUDED_OBJECTS = ["4m1_good_C"]
+from extrusion_anomaly_detection.data.dataset import CROPS, crop_transform
+
+NORMAL_VIEWS = {
+    "train": [0, 2, 4, 8, 10, 12, 16, 17],
+    "val": [1, 5, 6, 9, 13, 18, 20, 22],
+    "test": [3, 7, 11, 14, 15, 19, 21, 23],
+}
 
 
 def process_image(img_path, output_path, transform):
-    image = decode_image(img_path)
-
-    image = transform(image)
-
+    image = transform(decode_image(img_path))
     output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    JpegEncoder(image).to_file(
-        output_path,
-        quality=99,
-    )
+    JpegEncoder(image).to_file(output_path, quality=99)
 
 
 def parse_metadata(img_paths):
-    """Metadata from paths <part>/<split>/<good|defect>/rgb/<n>[_<copy>].png
+    """Metadata from paths <Part>_<Copy>_<Defect>/MechMind-Nano/images/<...>_<view>_image.png
 
-    copy is the letter (A-D) of the printed copy, "X" when the name has none.
+    copy: printed copy (A, A1, B, ...); view: 0-7 first tilt, 8-15 second tilt.
     """
-    path_parts = pl.col("img_path").str.split("/")
+    folder = pl.col("img_path").str.split("/").list.get(-4)
+    fields = folder.str.extract_groups(r"^([^_]+)_([^_]+)_([A-Za-z]+)$")
     return (
         pl.DataFrame({"img_path": img_paths})
         .with_columns(
-            path_parts.list.get(-5).alias("part"),
-            path_parts.list.get(-3).alias("defect"),
+            fields.struct[0].str.to_lowercase().alias("part"),
+            fields.struct[1].alias("copy"),
+            fields.struct[2]
+            .str.replace_all(r"([a-z])([A-Z])", "${1}_${2}")
+            .str.to_lowercase()
+            .alias("defect"),
             pl.col("img_path")
-            .str.extract(r"_([A-Z])\.png$")
-            .fill_null("X")
-            .alias("copy"),
+            .str.extract(r"_(\d{3})_image\.png$")
+            .cast(pl.Int64)
+            .alias("view"),
         )
         .with_columns(
             (pl.col("defect") != "good").cast(pl.Int8).alias("label"),
@@ -46,110 +50,52 @@ def parse_metadata(img_paths):
 
 
 def assign_splits(df, seed):
-    # An object is a physical print: a normal copy (A-D) of a part, or a defective
-    # print. Normals: per part one copy to val, one to test, the others to train.
-    # Defective: per defect type half of the objects to val, half to test.
-    objects = (
-        df.select("object", "part", "defect", "label")
-        .unique()
-        .sort("object")
-        .sample(fraction=1.0, shuffle=True, seed=seed)
+    """Good prints: every split, divided by view. Defective prints: per print 2 views
+    in val and 2 in test, one per tilt, drawn in CROPS part order."""
+    view_split = {v: split for split, views in NORMAL_VIEWS.items() for v in views}
+    normal = df.filter(pl.col("label") == 0).with_columns(
+        pl.col("view").replace_strict(view_split).alias("split")
     )
 
-    is_normal = pl.col("label") == 0
-    group = pl.when(is_normal).then(pl.col("part")).otherwise(pl.col("defect"))
-    i = pl.int_range(pl.len()).over(group)
-
-    split = (
-        pl.when(is_normal & (i == 0))
-        .then(pl.lit("val"))
-        .when(is_normal & (i == 1))
-        .then(pl.lit("test"))
-        .when(is_normal)
-        .then(pl.lit("train"))
-        .when(i % 2 == 0)
-        .then(pl.lit("val"))
-        .otherwise(pl.lit("test"))
+    rng = random.Random(seed)
+    defective = (
+        df.filter(pl.col("label") == 1)
+        .group_by("object", "part")
+        .agg("view")
+        .sort(pl.col("part").cast(pl.Enum(list(CROPS))), "object")
     )
+    picks = []
+    for obj, views in defective.select("object", "view").iter_rows():
+        first = rng.sample(sorted(v for v in views if v < 8), 2)
+        second = rng.sample(sorted(v for v in views if 8 <= v < 16), 2)
+        picks += [(obj, first[0], "val"), (obj, second[0], "val")]
+        picks += [(obj, first[1], "test"), (obj, second[1], "test")]
+    picks = pl.DataFrame(picks, schema=["object", "view", "split"], orient="row")
 
-    objects = objects.with_columns(split.alias("split"))
-    return df.join(
-        objects.select("object", "split"), on="object", maintain_order="left"
-    )
-
-
-def make_split(df, split, n_normal, n_anomalies_per_class, seed=0):
-    # rank the photos of each object at random and take the lowest ranks first,
-    # so every object gets about the same number of photos
-    split_df = (
-        df.filter(pl.col("split") == split)
-        .sample(fraction=1.0, shuffle=True, seed=seed)
-        .with_columns(pl.int_range(pl.len()).over("object").alias("rank"))
-        .sort("rank", maintain_order=True)
-    )
-
-    normal = split_df.filter(pl.col("label") == 0).head(n_normal)
-
-    defective = split_df.filter(pl.col("label") == 1)
-    anomalies = pl.concat(
-        [
-            defective.filter(pl.col("defect") == defect).head(n_anomalies_per_class)
-            for defect in defective["defect"].unique().sort()
-        ]
-    )
-
-    return (
-        pl.concat([normal, anomalies])
-        .drop("rank")
-        .sample(fraction=1.0, shuffle=True, seed=seed)
-    )
+    anomalies = df.join(picks, on=["object", "view"]).select(normal.columns)
+    return pl.concat([normal, anomalies])
 
 
 def main():
     raw_dir = Path("dataset")
     output_dir = Path("dataset_resized")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    transforms = {part: crop_transform(part) for part in CROPS}
 
-    seed = 0
+    img_paths = sorted(str(p) for p in raw_dir.glob("*/MechMind-Nano/images/*.png"))
+    df = parse_metadata(img_paths).filter(pl.col("part").is_in(list(CROPS)))
+    df = assign_splits(df, seed=0)
 
-    transform = v2.Compose(
-        [
-            v2.Resize(size=512),
-            v2.CenterCrop(size=512),
-        ]
-    )
-
-    img_paths = sorted(str(p) for p in raw_dir.glob("*/*/*/rgb/*.png"))
-    df = parse_metadata(img_paths)
-
-    # a few normal images have no copy letter, so their object is unknown
-    df = df.filter((pl.col("label") == 1) | (pl.col("copy") != "X"))
-    df = df.filter(~pl.col("object").is_in(EXCLUDED_OBJECTS))
-
-    df = assign_splits(df, seed)
-
-    # 6 types of anomalies, so 6 * 4 = 24 anomalies in val and test,
-    # and 216 normals, so 90% normal and 10% anomalies
-    train_df = df.filter(pl.col("split") == "train")
-    val_df = make_split(df, "val", 216, 4, seed)
-    test_df = make_split(df, "test", 216, 4, seed)
-
-    splits = {
-        "train": train_df,
-        "val": val_df,
-        "test": test_df,
-    }
-
-    for split, split_df in splits.items():
+    for split in NORMAL_VIEWS:
+        split_df = df.filter(pl.col("split") == split).sort("img_path")
         output_paths = [
-            output_dir / split / Path(img_path).relative_to(raw_dir).with_suffix(".jpg")
-            for img_path in split_df["img_path"]
+            output_dir / split / Path(p).parts[-4] / Path(p).with_suffix(".jpg").name
+            for p in split_df["img_path"]
         ]
 
-        for img_path, output_path in zip(
-            tqdm(split_df["img_path"], desc=split), output_paths
+        for img_path, part, output_path in zip(
+            tqdm(split_df["img_path"], desc=split), split_df["part"], output_paths
         ):
-            process_image(img_path, output_path, transform)
+            process_image(img_path, output_path, transforms[part])
 
         split_df.with_columns(
             pl.Series("img_path", [str(p) for p in output_paths])

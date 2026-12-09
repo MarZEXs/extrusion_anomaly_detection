@@ -11,7 +11,7 @@ from tqdm import tqdm
 
 
 def evaluate(model, dataloader, device, threshold=None):
-    scores, labels, defects = [], [], []
+    scores, labels, defects, parts = [], [], [], []
 
     model.eval()
     with torch.inference_mode():
@@ -20,23 +20,25 @@ def evaluate(model, dataloader, device, threshold=None):
             scores.append(model.score(image).reshape(-1).cpu())
             labels.append(parameters["label"])
             defects += parameters["defect"]
+            parts += parameters["part"]
 
     scores = torch.cat(scores).numpy()
     labels = torch.cat(labels).numpy()
     defects = np.array(defects)
+    parts = np.array(parts)
 
     metrics = {
         "auroc": roc_auc_score(labels, scores),
         "ap": average_precision_score(labels, scores),
     }
 
-    for name in sorted(set(defects[labels == 1])):
-        eval_mask = (labels == 0) | (defects == name)
-        y_true = labels[eval_mask]
-        y_score = scores[eval_mask]
-
-        metrics[f"auroc_{name}"] = roc_auc_score(y_true, y_score)
-        metrics[f"ap_{name}"] = average_precision_score(y_true, y_score)
+    groups = [
+        (d, (labels == 0) | (defects == d)) for d in sorted(set(defects[labels == 1]))
+    ]
+    groups += [(p, parts == p) for p in sorted(set(parts[labels == 1]))]
+    for name, mask in groups:
+        metrics[f"auroc_{name}"] = roc_auc_score(labels[mask], scores[mask])
+        metrics[f"ap_{name}"] = average_precision_score(labels[mask], scores[mask])
 
     if threshold is not None:
         predictions = (scores >= threshold).astype(int)
