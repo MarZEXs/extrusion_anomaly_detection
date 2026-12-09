@@ -6,8 +6,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from extrusion_anomaly_detection.efficientAD import MODELS_DIR  # noqa: E402
 
-# val has 216 normals and 24 anomalies: a random detector gets AP 24 / 240 = 0.10
-RANDOM_AP = 0.10
+# val has 93 normals and 38 anomalies: a random detector gets AP 38 / 131 = 0.29
+RANDOM_AP = 0.29
 RANDOM_AUROC = 0.5
 
 
