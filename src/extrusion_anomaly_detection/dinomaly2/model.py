@@ -115,7 +115,7 @@ class Dinomaly2(nn.Module):
 
         self.bottleneck = NoisyBottleneck(
             embed_dim=self.embed_dim,
-            dropout=0.4,
+            dropout=0.5,
         )
         self.decoder = LinearDecoder(
             in_features=self.embed_dim,
@@ -137,7 +137,9 @@ class Dinomaly2(nn.Module):
         # Get 8 middle layers
         encoder_layers = torch.stack(outputs.hidden_states[3:11], dim=1)
 
-        encoder_layers = F.normalize(encoder_layers[:, :, 5:, :].float(), dim=-1)
+        patches = encoder_layers[:, :, 5:, :].float()
+        cls = encoder_layers[:, :, 0:1, :].float()
+        encoder_layers = patches - cls
 
         encoder_groups = torch.stack(
             [
@@ -165,7 +167,7 @@ class Dinomaly2(nn.Module):
     def _dist_and_score(self, x):
         t, o = self(x)
         dist = (1.0 - F.cosine_similarity(t, o, dim=-1)).mean(dim=1)
-        k = max(1, int(dist.shape[1] * 0.80))
+        k = max(1, int(dist.shape[1] * 0.05))
         score = dist.topk(k, dim=-1).values.mean(dim=-1)
         return dist, score
 

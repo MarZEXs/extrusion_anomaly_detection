@@ -76,20 +76,22 @@ class Trainer:
         collate = partial(collate_fn, processor=processor)
 
         train_transform = v2.Compose(
-            [v2.ColorJitter(brightness=0.25, contrast=0.25, saturation=0.15, hue=0.02)]
+            [
+                v2.ColorJitter(brightness=0.250, hue=0.02),
+            ]
         )
         train_dataset = Adam3DDataset(transform=train_transform)
         self.train_dataloader = DataLoader(
             train_dataset,
             collate_fn=collate,
-            batch_size=16,
+            batch_size=4,
             num_workers=2,
             shuffle=True,
             pin_memory=True,
             persistent_workers=True,
         )
 
-        self.num_epochs = 40
+        self.num_epochs = 60
         total_iters = self.num_epochs * len(self.train_dataloader)
         warmup_iters = int(total_iters * 0.05)
 
@@ -115,7 +117,7 @@ class Trainer:
         self.eval_dataloader = DataLoader(
             eval_dataset,
             collate_fn=collate,
-            batch_size=16,
+            batch_size=4,
             num_workers=1,
             pin_memory=True,
             persistent_workers=True,
@@ -125,7 +127,7 @@ class Trainer:
         self.test_dataloader = DataLoader(
             test_dataset,
             collate_fn=collate,
-            batch_size=16,
+            batch_size=4,
             num_workers=1,
             pin_memory=True,
         )
