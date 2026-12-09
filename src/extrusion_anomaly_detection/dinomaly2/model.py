@@ -139,7 +139,7 @@ class Dinomaly2(nn.Module):
 
         patches = encoder_layers[:, :, 5:, :].float()
         cls = encoder_layers[:, :, 0:1, :].float()
-        encoder_layers = patches - cls
+        encoder_layers = torch.cat([encoder_layers[:, :, :5, :], patches - cls], dim=2)
 
         encoder_groups = torch.stack(
             [
@@ -162,7 +162,7 @@ class Dinomaly2(nn.Module):
             dim=1,
         )
 
-        return encoder_groups, decoder_groups
+        return encoder_groups[:, :, 5:, :], decoder_groups[:, :, 5:, :]
 
     def _dist_and_score(self, x):
         t, o = self(x)
