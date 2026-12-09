@@ -47,7 +47,8 @@ def up_block(size):
         nn.Upsample(size=size, mode="bilinear"),
         nn.Conv2d(64, 64, kernel_size=4, padding=2),
         nn.ReLU(),
-        nn.Dropout(0.2),
+        # 0.5 instead of the paper's 0.2: less overfitting on 112 training images
+        nn.Dropout(0.5),
     ]
 
 
@@ -140,16 +141,15 @@ class EfficientAD(nn.Module):
         return map_st, map_ae
 
     def anomaly_map(self, x):
-        """Returns (amap [B, 1, 512, 512], scores [B]): the autoencoder map and
-        the mean of its 5% highest values.
-
-        The student-teacher map is left out: on 3D-ADAM it is at chance.
-        """
-        _, map_ae = self.anomaly_maps(x)
-        pixels = map_ae.flatten(1)
-        score = pixels.topk(pixels.shape[1] // 20, dim=1).values.mean(dim=1)
+        """Returns (amap [B, 1, 512, 512], scores [B]): the combined map and its
+        maximum (Algorithm 2, lines 8-11)."""
+        map_st, map_ae = self.anomaly_maps(x)
+        map_st = 0.1 * (map_st - self.q_st_start) / (self.q_st_end - self.q_st_start)
+        map_ae = 0.1 * (map_ae - self.q_ae_start) / (self.q_ae_end - self.q_ae_start)
+        combined = 0.5 * map_st + 0.5 * map_ae
+        score = combined.amax(dim=(1, 2, 3))
         # 512 x 512, the size of the dataset images
-        amap = F.interpolate(map_ae, size=512, mode="bilinear")
+        amap = F.interpolate(combined, size=512, mode="bilinear")
         return amap, score
 
     def score(self, x):
