@@ -4,7 +4,7 @@ from functools import partial
 import numpy as np
 import polars as pl
 import torch
-from torch.optim import Adam
+from torch.optim import AdamW
 from torch.optim.lr_scheduler import MultiStepLR
 from torch.utils.data import DataLoader, default_collate
 from torchvision.datasets import Imagenette
@@ -27,9 +27,13 @@ from extrusion_anomaly_detection.evaluation.evaluation import evaluate
 IMAGE_SIZE = 256  # p. 14, "We resize each input image to 256 x 256"
 IMAGENET_MEAN = [0.485, 0.456, 0.406]  # p. 15, below Table 8
 IMAGENET_STD = [0.229, 0.224, 0.225]
-ITERATIONS = 70_000  # Algorithm 1, line 12
-LR_DECAY_ITERATION = 66_500  # Algorithm 1, lines 40-42
+# 50 epochs of the 112 training images (the paper's 70 000 iterations would be 625)
+ITERATIONS = 5_600
+# lr decay after 95% of the iterations (Algorithm 1, lines 40-42)
+LR_DECAY_ITERATION = int(0.95 * ITERATIONS)
 SEED = 0
+# stop after 20 epochs without a better val AP
+PATIENCE = 20
 
 
 def prepare(image):
@@ -91,8 +95,10 @@ class Trainer:
 
         # Only student and autoencoder are trained (Algorithm 1, line 11)
         params = [p for p in self.model.parameters() if p.requires_grad]
-        self.optimizer = Adam(params, lr=5e-5, weight_decay=1e-5)
-        # lr 5e-5 -> 5e-6 after 66 500 iterations (Algorithm 1, lines 40-42)
+        # AdamW with weight decay 1e-2 instead of the paper's Adam with 1e-5:
+        # less overfitting on 112 training images
+        self.optimizer = AdamW(params, lr=1e-4, weight_decay=1e-2)
+        # lr 1e-4 -> 1e-5 after 95% of the iterations (Algorithm 1, lines 40-42)
         self.scheduler = MultiStepLR(
             self.optimizer, milestones=[LR_DECAY_ITERATION], gamma=0.1
         )
@@ -270,6 +276,9 @@ class Trainer:
                 if metrics["ap"] > best_ap:
                     best_ap, best_epoch = metrics["ap"], epoch
                     torch.save(self.model.state_dict(), MODEL_PATH)
+                if epoch - best_epoch >= PATIENCE:
+                    print(f"early stop at epoch {epoch}")
+                    break
 
         print(f"best epoch {best_epoch}: val AP {best_ap:.3f}")
         weights = torch.load(MODEL_PATH, map_location=self.device, weights_only=True)
