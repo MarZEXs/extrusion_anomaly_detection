@@ -63,6 +63,7 @@ def main():
         "n_images": len(dataset),
         "model_id": bank.meta["model_id"],
         "layers": bank.meta["layers"],
+        "rotations": bank.meta.get("rotations"),
         "k": args.k,
         "rho": args.rho,
         "pool": args.pool,

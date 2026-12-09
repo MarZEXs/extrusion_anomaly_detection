@@ -3,7 +3,7 @@ import math
 import torch
 import torch.nn.functional as F
 
-K = 16
+K = 32
 RHO = None
 POOL = "max"
 IMAGE_SIZE = 512

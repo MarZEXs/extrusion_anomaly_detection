@@ -39,11 +39,18 @@ class MemoryBank:
     def get_patches(self, layer, idx):
         """Read the patches of images `idx` for one layer: fp16 [K, H, W, D].
 
+        A bank built with rotations returns every image at every angle:
+        [K * n_rotations, H, W, D].
+
         Rows are read with plain file reads instead of memmap fancy indexing:
         page-fault driven memmap reads are ~3x slower once the bank no longer
         fits in the page cache.
         """
         memmap = self._patches[layer]
+        n_rotations = len(self.meta.get("rotations", [0]))
+        idx = np.concatenate(
+            [np.asarray(idx) + r * self.n_images for r in range(n_rotations)]
+        )
         row_shape = memmap.shape[1:]
         row_bytes = memmap[0].nbytes
 
